@@ -1324,6 +1324,7 @@ export class API {
         const successTextEndpoints = [
           '/employee-user/create',
           '/attendance-log/createAttendanceLog',
+          '/request/updateStatus',
           '/employee/edit',
           '/store/bulk-edit-employee'
         ];
