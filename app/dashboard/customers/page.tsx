@@ -47,6 +47,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { getUserFacingErrorMessage } from "@/lib/user-facing-error";
 import { StoreReassignmentDialog } from "@/components/store-reassignment-dialog";
 import type { StoreReassignmentSelection } from "@/lib/store-reassignment";
+import { buildCustomerExportCsv } from "@/lib/customer-export";
 
 const CUSTOMER_LIST_STORAGE_KEY = "customers.list.state.v1";
 
@@ -966,7 +967,49 @@ function CustomerListContent() {
         try {
             console.log('Starting export process...');
             
-            const csvContent = await API.exportStores();
+            if (!isRoleDetermined) throw new Error('Please wait for your customer access to load.');
+            const scoped = isManager || isFieldOfficer;
+            if (scoped && (teamLoading || teamError || teamIds.length === 0)) {
+                throw new Error('Your accessible teams must be loaded before exporting customers.');
+            }
+            const employeeIdFilter = selectedEmployeeId === 'all' ? undefined : Number(selectedEmployeeId);
+            if (employeeIdFilter !== undefined && (!Number.isSafeInteger(employeeIdFilter) || employeeIdFilter <= 0)) {
+                throw new Error('Select a valid Field Officer before exporting.');
+            }
+
+            let csvContent: string;
+            if (birthdayToday) {
+                const today = format(new Date(), 'yyyy-MM-dd');
+                const birthdayCustomers = await API.getStoresByDobDateRange(today, today);
+                const allowedIds = new Set(scopedEmployees.map((employee) => employee.id));
+                const allowedNames = new Set(scopedEmployees.map((employee) =>
+                    normalizeSearchValue([employee.firstName, employee.lastName].filter(Boolean).join(' '))));
+                const matching = birthdayCustomers.filter((store) => {
+                    const matchesEmployee = employeeIdFilter === undefined || store.employeeId === employeeIdFilter ||
+                        (!store.employeeId && normalizeSearchValue(store.employeeName) === normalizeSearchValue(desktopFilters.employeeName));
+                    const matchesScope = !scoped || (store.employeeId
+                        ? allowedIds.has(store.employeeId)
+                        : allowedNames.has(normalizeSearchValue(store.employeeName)));
+                    return matchesEmployee && matchesScope && matchesCustomerFilters(store, desktopFilters);
+                });
+                csvContent = buildCustomerExportCsv(sortStores(matching, sortColumn, sortDirection));
+            } else if (scoped || employeeIdFilter !== undefined || Object.values(desktopFilters).some(Boolean)) {
+                const matching = await API.getStoresForExport({
+                    employeeId: employeeIdFilter,
+                    teamIds: scoped ? teamIds : undefined,
+                    storeName: desktopFilters.storeName || undefined,
+                    ownerName: desktopFilters.ownerName || undefined,
+                    city: desktopFilters.city || undefined,
+                    state: desktopFilters.state || undefined,
+                    clientType: desktopFilters.clientType || undefined,
+                    primaryContact: desktopFilters.primaryContact || undefined,
+                    sortBy: sortColumn,
+                    sortOrder: sortDirection,
+                });
+                csvContent = buildCustomerExportCsv(sortStores(matching, sortColumn, sortDirection));
+            } else {
+                csvContent = await API.exportStores();
+            }
             console.log('CSV content received, length:', csvContent.length);
     
             const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -979,19 +1022,20 @@ function CustomerListContent() {
                 document.body.appendChild(link);
                 link.click();
                 document.body.removeChild(link);
+                URL.revokeObjectURL(url);
                 setExportMessage('Download complete!');
                 console.log('Export completed successfully');
             }
         } catch (error) {
             console.error('Error exporting data:', error);
-            setExportMessage('Failed to download. Please try again.');
+            setExportMessage(getUserFacingErrorMessage(error, 'Failed to download. Please try again.'));
         } finally {
             setTimeout(() => {
                 setIsExporting(false);
                 setExportMessage('Please wait, downloading...');
             }, 2000);
         }
-    }, [token]);
+    }, [isRoleDetermined, isManager, isFieldOfficer, teamLoading, teamError, teamIds, selectedEmployeeId, birthdayToday, scopedEmployees, desktopFilters, sortColumn, sortDirection]);
 
     const openModal = () => {
         setIsModalOpen(true);
@@ -1222,7 +1266,7 @@ function CustomerListContent() {
                                 ))}
                             </DropdownMenuContent>
                         </DropdownMenu>
-                        <Button variant="outline" size="sm" onClick={handleExport} disabled={isExporting}>
+                        <Button variant="outline" size="sm" onClick={handleExport} disabled={isExporting || !isRoleDetermined || !isStateHydrated}>
                             {isExporting ? (
                                 <>
                                     <svg className="animate-spin h-4 w-4 mr-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">

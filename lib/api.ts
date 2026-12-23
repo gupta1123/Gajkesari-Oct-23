@@ -1,6 +1,7 @@
 import { getUserFacingErrorMessage, NETWORK_ERROR_MESSAGE } from './user-facing-error.ts';
 import { normalizeStoreOngoingVisits, type OngoingStoreVisit } from './store-reassignment.ts';
 import type { ContractorEngineerVisitReport } from './contractor-engineer-visit-reports-api';
+import { collectCustomerExportStores, type CustomerExportParams } from './customer-export.ts';
 
 // API service for WebSalesV3 - All endpoints from api.md
 // Use direct API calls to https://api.gajkesaristeels.in
@@ -1076,6 +1077,10 @@ export class API {
 
   static async exportStores(): Promise<string> {
     return apiService.exportStores();
+  }
+
+  static async getStoresForExport(params: CustomerExportParams): Promise<StoreDto[]> {
+    return collectCustomerExportStores(params, (page) => apiService.searchStores(page));
   }
 
   // Employee-related static methods
